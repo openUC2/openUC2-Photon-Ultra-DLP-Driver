@@ -142,7 +142,8 @@ jobs:
           check /boot/firmware/config.txt '^dtoverlay=vc4-kms-dpi-generic,hactive=1280' 'DPI 1280x720'
           check /boot/firmware/config.txt '^dtoverlay=i2c-gpio,.*bus=8' 'software I2C bus 8'
           check /boot/firmware/cmdline.txt 'modules-load=dwc2' 'modules-load=dwc2'
-          check /boot/firmware/cmdline.txt 'video=DPI-1:-32' '32 bpp framebuffer'
+          check /boot/firmware/cmdline.txt 'video=DPI-1:1280x720-32' '32 bpp framebuffer'
+          check /etc/modules-load.d/photondmd.conf '^i2c-dev$' 'i2c-dev (/dev/i2c-8)'
           # Without a console the initramfs cannot start the system: kernel panic.
           check /boot/firmware/cmdline.txt '(^| )console=tty3( |$)' 'kernel console on tty3'
           check /boot/firmware/photondmd.env 'DMD_PWM=' 'settings on the boot partition'

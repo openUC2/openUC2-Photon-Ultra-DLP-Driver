@@ -3,7 +3,9 @@
 > uses 74.25 MHz DPI timing (1280 × 720 at 60 Hz: `hfp=110,hsync=40,hbp=220`,
 > `vfp=5,vsync=5,vbp=20`) instead of the 32 MHz below, frees GPIO 4-19 in
 > `photondmd` at start instead of `raspi-gpio`, and keeps the text console off
-> `/dev/fb0`. `main.py` is now `examples/openmla_demo.py`.
+> `/dev/fb0`. On kernel 6.12 (Raspberry Pi OS 2025) `video=DPI-1:-32` below is
+> ignored; the image uses `video=DPI-1:1280x720-32`. `main.py` is now
+> `examples/openmla_demo.py`.
 
 # Controlling the DLPC1438 with I2C and DPI
 
