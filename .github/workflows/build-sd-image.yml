@@ -47,7 +47,7 @@ jobs:
 
       - name: Expand image
         run: |
-          # Room for numpy, Pillow, dnsmasq and the apt lists.
+          # Room for numpy, Pillow and the apt lists.
           dd if=/dev/zero bs=1M count=1024 >> rpi-os.img
           LOOP=$(sudo losetup -fP --show rpi-os.img)
           echo "LOOP=$LOOP" >> "$GITHUB_ENV"
@@ -118,7 +118,7 @@ jobs:
           # Enabled = symlinks (systemctl is-enabled is unreliable in a chroot).
           for link in multi-user.target.wants/photondmd.service \
                       sysinit.target.wants/photondmd-usb-gadget.service \
-                      multi-user.target.wants/dnsmasq.service \
+                      multi-user.target.wants/photondmd-dhcp.service \
                       multi-user.target.wants/avahi-daemon.service; do
             if sudo test -L "$R/etc/systemd/system/$link"; then
               echo "  enabled: $link"
@@ -144,7 +144,7 @@ jobs:
           check /boot/firmware/cmdline.txt 'modules-load=dwc2' 'modules-load=dwc2'
           check /boot/firmware/cmdline.txt 'video=DPI-1:-32' '32 bpp framebuffer'
           check /boot/firmware/photondmd.env 'DMD_PWM=' 'settings on the boot partition'
-          check /etc/dnsmasq.d/photondmd-usb0.conf 'dhcp-range=192.168.9.10' 'DHCP on usb0'
+          check /etc/photondmd-dhcp.conf 'dhcp-range=192.168.9.10' 'DHCP on usb0'
           if sudo grep -qsE '(^| )console=tty1( |$)' "$R/boot/firmware/cmdline.txt"; then
             echo "  STILL THERE: console=tty1 (the console would draw on the DMD)"; fail=1
           fi
@@ -198,6 +198,7 @@ jobs:
         uses: ncipollo/release-action@v1
         with:
           tag: ${{ steps.tag.outputs.tag }}
+          commit: ${{ github.sha }}   # a new tag goes on the commit the image was built from
           name: openUC2 Photon Ultra DMD ${{ steps.tag.outputs.tag }}
           body: |
             SD card image for the Raspberry Pi Zero 2 W of the openUC2 Photon Ultra

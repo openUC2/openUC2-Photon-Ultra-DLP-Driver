@@ -33,7 +33,7 @@ has_module numpy    || need+=(python3-numpy)
 has_module RPi.GPIO || need+=(python3-rpi.gpio)
 has_module smbus    || need+=(python3-smbus)
 has_module PIL      || want+=(python3-pil)          # image uploads; raw frames need nothing
-command -v dnsmasq      >/dev/null || want+=(dnsmasq)       # DHCP on the USB link
+command -v dnsmasq      >/dev/null || want+=(dnsmasq-base)  # DHCP on the USB link
 command -v avahi-daemon >/dev/null || want+=(avahi-daemon)  # photondmd.local
 command -v i2cdetect    >/dev/null || want+=(i2c-tools)     # i2cdetect -y 8
 if [ $(( ${#need[@]} + ${#want[@]} )) -gt 0 ]; then
@@ -105,9 +105,10 @@ cat > /etc/NetworkManager/conf.d/99-photondmd-unmanaged-usb0.conf <<'NMCONF'
 [keyfile]
 unmanaged-devices=interface-name:usb0
 NMCONF
+# Its own dnsmasq instance (photondmd-dhcp.service), not the dnsmasq service:
+# Raspberry Pi OS ships only dnsmasq-base (the program, for NetworkManager).
 if command -v dnsmasq >/dev/null; then
-    install -d /etc/dnsmasq.d
-    cat > /etc/dnsmasq.d/photondmd-usb0.conf <<'DNSMASQ'
+    cat > /etc/photondmd-dhcp.conf <<'DNSMASQ'
 # DHCP for the USB link only: never on another interface, no default route and
 # no DNS server, or the computer would try to reach the internet through the Pi.
 interface=usb0
@@ -120,7 +121,8 @@ dhcp-range=192.168.9.10,192.168.9.20,255.255.255.0,12h
 dhcp-option=3
 dhcp-option=6
 DNSMASQ
-    systemctl enable dnsmasq 2>/dev/null || true
+    install -m 0644 "$SCRIPT_DIR/systemd/photondmd-dhcp.service" /etc/systemd/system/
+    systemctl enable photondmd-dhcp.service
 else
     echo "!! no dnsmasq: the computer gets no DHCP address on the USB link and falls"
     echo "   back to link-local; reach the DMD at 169.254.9.2 or ${HOSTNAME_NEW}.local"
