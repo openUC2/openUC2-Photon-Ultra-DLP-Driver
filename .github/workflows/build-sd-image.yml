@@ -143,6 +143,8 @@ jobs:
           check /boot/firmware/config.txt '^dtoverlay=i2c-gpio,.*bus=8' 'software I2C bus 8'
           check /boot/firmware/cmdline.txt 'modules-load=dwc2' 'modules-load=dwc2'
           check /boot/firmware/cmdline.txt 'video=DPI-1:-32' '32 bpp framebuffer'
+          # Without a console the initramfs cannot start the system: kernel panic.
+          check /boot/firmware/cmdline.txt '(^| )console=tty3( |$)' 'kernel console on tty3'
           check /boot/firmware/photondmd.env 'DMD_PWM=' 'settings on the boot partition'
           check /etc/photondmd-dhcp.conf 'dhcp-range=192.168.9.10' 'DHCP on usb0'
           if sudo grep -qsE '(^| )console=tty1( |$)' "$R/boot/firmware/cmdline.txt"; then

@@ -88,10 +88,13 @@ if [ -f "$CMDLINE" ]; then
     sed -i -E '1 s/(modules[-_]load=[^ ]*),g_ether/\1/; 1 s/modules[-_]load=g_ether,/modules-load=/' "$CMDLINE"
     grep -qE "modules[-_]load=([^ ]*,)?dwc2" "$CMDLINE" || cmdline_add "modules-load=dwc2"
     # 32 bpp framebuffer (the pattern is the red byte), HDMI off so /dev/fb0 is
-    # always the DMD, and no console, cursor, logo or blanking on it.
-    sed -i -E '1 s/(^| )console=tty1( |$)/ /; 1 s/  +/ /g; 1 s/^ //; 1 s/ $//' "$CMDLINE"
-    for word in video=DPI-1:-32 video=HDMI-A-1:d consoleblank=0 vt.global_cursor_default=0 \
-                logo.nologo; do
+    # always the DMD, and no console text, cursor, logo or blanking on it. The
+    # console goes to tty3, a terminal that is never shown, not away: serial0 does
+    # not exist on a Zero 2 W, and without any console the initramfs cannot start
+    # the system (kernel panic at every boot).
+    sed -i -E '1 s/(^| )console=tty[01]( |$)/\1console=tty3\2/' "$CMDLINE"
+    for word in console=tty3 video=DPI-1:-32 video=HDMI-A-1:d consoleblank=0 \
+                vt.global_cursor_default=0 logo.nologo; do
         cmdline_add "$word"
     done
 fi

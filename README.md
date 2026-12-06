@@ -109,7 +109,7 @@ ssh -t pi@192.168.9.2 'sudo bash /tmp/photondmd-src/sd-image/install-photondmd.s
 
 The installer is the one the image build runs. It asks apt only for what is
 missing, so it runs offline on a Pi that has numpy, RPi.GPIO and smbus. It
-replaces the legacy `g_ether` gadget, takes the console off the DMD and sets the
+replaces the legacy `g_ether` gadget, moves the console off the DMD (to tty3) and sets the
 hostname to `photondmd`. Stop an older DMD server first; the installer warns when
 port 8000 is in use.
 
@@ -117,8 +117,10 @@ port 8000 is in use.
 
 | Symptom | Look at |
 |---|---|
-| No network adapter on the computer | cable in the USB port (not PWR IN) and a data cable; Windows needs `mode=rndis`/`ncm` |
-| Adapter but no answer at 192.168.9.2 | no DHCP lease: try http://169.254.9.2:8000/ or photondmd.local |
+| No network adapter on the computer | the first boot takes 1-2 min (resize, SSH keys, one reboot); cable in the USB port (not PWR IN) and a data cable; Windows needs `mode=rndis`/`ncm` |
+| Pi never boots, `cmdline.txt` still has `init=...firstboot` | the kernel console is missing: `cmdline.txt` must contain `console=tty3` (the first image, release `test`, lacks it; add it to the end of the line) |
+| Adapter but no answer at 192.168.9.2 | no DHCP lease: try http://169.254.9.2:8000/ or photondmd.local (the computer gets .10-.20, the Pi is .2) |
+| Nothing on HDMI | HDMI is off so `/dev/fb0` is the DMD; to debug, delete `video=HDMI-A-1:d` from `cmdline.txt` and change `console=tty3` to `console=tty1` |
 | `dlpc: ... HOST_IRQ` in the status | projector without 12 V, or the ribbon cable; `i2cdetect -y 8` must show `1b`; then Re-initialise |
 | Pattern sent, DMD dark | the light is off: switch it on, or run a timed exposure |
 | `framebuffer ... bpp` error | `video=DPI-1:-32` missing in `cmdline.txt` |
