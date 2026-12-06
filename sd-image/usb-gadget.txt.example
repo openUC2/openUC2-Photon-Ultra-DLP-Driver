@@ -1,0 +1,9 @@
+# Copy to the boot partition as `usb-gadget.txt` to change the USB ethernet
+# protocol the DMD presents. The default (ecm) needs no driver on macOS or Linux.
+#
+#   mode=ecm     CDC-ECM   - macOS and Linux, driverless
+#   mode=ncm     CDC-NCM   - Linux, macOS 13+, Windows 11
+#   mode=rndis   RNDIS     - Windows without extra drivers; macOS will not bind
+#   mode=eem     CDC-EEM   - Linux only
+
+mode=ecm

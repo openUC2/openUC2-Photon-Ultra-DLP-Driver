@@ -1,0 +1,20 @@
+[Unit]
+Description=openUC2 Photon Ultra DMD (photondmd: frames, UV light, HTTP API on :8000)
+Documentation=https://github.com/openUC2/openUC2-Photon-Ultra-DLP-Driver
+After=local-fs.target photondmd-usb-gadget.service
+
+[Service]
+Type=simple
+User=root
+Environment=PYTHONUNBUFFERED=1 PYTHONPATH=/opt/photondmd
+# Settings, editable with the card in any laptop (missing files are skipped).
+EnvironmentFile=-/boot/photondmd.env
+EnvironmentFile=-/boot/firmware/photondmd.env
+ExecStart=/usr/bin/python3 -m photondmd
+# SIGTERM: the server switches the LED off and puts the DLPC1438 in standby.
+TimeoutStopSec=10
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

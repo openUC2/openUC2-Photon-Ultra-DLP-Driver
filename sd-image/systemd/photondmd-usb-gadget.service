@@ -1,0 +1,17 @@
+[Unit]
+Description=openUC2 Photon Ultra DMD USB ethernet gadget (192.168.9.2)
+Documentation=https://github.com/openUC2/openUC2-Photon-Ultra-DLP-Driver
+DefaultDependencies=no
+After=sysinit.target local-fs.target
+Before=network-pre.target photondmd.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/photondmd-usb-gadget
+# A missing cable must not hold up the boot.
+TimeoutStartSec=30
+
+[Install]
+WantedBy=sysinit.target

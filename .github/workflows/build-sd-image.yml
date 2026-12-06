@@ -1,0 +1,219 @@
+name: Build Photon Ultra DMD SD card image
+
+# A ready-to-flash Raspberry Pi OS image for the Pi Zero 2 W on the Photon
+# Ultra bridge board: downloads the official Bookworm Lite image (arm64),
+# chroots into it with qemu and runs sd-image/install-photondmd.sh, the same
+# script that updates a live Pi.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create/use (e.g. v1.2.3). Empty = auto tag."
+        required: false
+      prerelease:
+        description: "Mark release as prerelease"
+        required: false
+        type: boolean
+        default: false
+
+env:
+  BASE_IMAGE_URL: https://downloads.raspberrypi.org/raspios_lite_arm64/images/raspios_lite_arm64-2025-05-13/2025-05-13-raspios-bookworm-arm64-lite.img.xz
+  IMAGE_NAME_BASE: openuc2-photondmd-sdcard
+  PI_USER: pi
+  PI_PASSWORD: youseetoo
+
+jobs:
+  build-sd-image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user-static binfmt-support parted kpartx \
+                                  xz-utils wget
+
+      - name: Download Raspberry Pi OS Lite (Bookworm, arm64)
+        run: |
+          wget -q -O rpi-os.img.xz "$BASE_IMAGE_URL"
+          xz -d rpi-os.img.xz
+
+      - name: Expand image
+        run: |
+          # Room for numpy, Pillow, dnsmasq and the apt lists.
+          dd if=/dev/zero bs=1M count=1024 >> rpi-os.img
+          LOOP=$(sudo losetup -fP --show rpi-os.img)
+          echo "LOOP=$LOOP" >> "$GITHUB_ENV"
+          sudo parted "$LOOP" resizepart 2 100%
+          sudo e2fsck -f -y "${LOOP}p2" || true
+          sudo resize2fs "${LOOP}p2"
+
+      - name: Mount image
+        run: |
+          mkdir -p /tmp/rpi-root
+          sudo mount "${LOOP}p2" /tmp/rpi-root
+          sudo mount "${LOOP}p1" /tmp/rpi-root/boot/firmware
+          sudo cp /usr/bin/qemu-aarch64-static /tmp/rpi-root/usr/bin/
+          sudo mount -t proc proc /tmp/rpi-root/proc
+          sudo mount -t sysfs sysfs /tmp/rpi-root/sys
+          sudo mount --bind /dev /tmp/rpi-root/dev
+          sudo mount --bind /dev/pts /tmp/rpi-root/dev/pts
+          sudo rm -f /tmp/rpi-root/etc/resolv.conf
+          echo "nameserver 1.1.1.1" | sudo tee /tmp/rpi-root/etc/resolv.conf
+          # The repo goes in for the installer and is removed afterwards.
+          sudo mkdir -p /tmp/rpi-root/opt/photondmd-src
+          sudo cp -r photondmd sd-image README.md LICENSE /tmp/rpi-root/opt/photondmd-src/
+
+      - name: Install photondmd in chroot
+        run: |
+          cat <<CHROOT | sudo tee /tmp/rpi-root/provision.sh >/dev/null
+          #!/usr/bin/env bash
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+
+          # Default user (an image concern, not part of the installer).
+          if ! id "$PI_USER" >/dev/null 2>&1; then
+            useradd -m -s /bin/bash -G sudo,video,render,gpio,i2c,spi,dialout,adm "$PI_USER"
+          fi
+          echo "$PI_USER:$PI_PASSWORD" | chpasswd
+
+          bash /opt/photondmd-src/sd-image/install-photondmd.sh
+
+          touch /boot/firmware/ssh
+          rm -rf /opt/photondmd-src
+          apt-get clean
+          CHROOT
+          sudo chmod +x /tmp/rpi-root/provision.sh
+          sudo chroot /tmp/rpi-root /provision.sh
+          sudo rm -f /tmp/rpi-root/provision.sh
+
+      - name: Verify the image boots into a working DMD
+        run: |
+          set -uo pipefail
+          R=/tmp/rpi-root
+          fail=0
+
+          # A broken import would otherwise only show up on a real Pi. RPi.GPIO
+          # refuses to import under qemu, so it is only looked up.
+          sudo chroot "$R" env PYTHONPATH=/opt/photondmd python3 -c "
+          import importlib.util, json, threading, urllib.request
+          for m in ('numpy', 'RPi.GPIO', 'smbus', 'PIL'):
+              assert importlib.util.find_spec(m), m + ' missing'
+          from photondmd.device import DMD
+          from photondmd.server import make_server
+          s = make_server(DMD(mock=True), 8000, '127.0.0.1')
+          threading.Thread(target=s.serve_forever, daemon=True).start()
+          st = json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/status'))
+          print('photondmd imports and serves:', st['width'], 'x', st['height'])
+          " || fail=1
+          sudo rm -f "$R/usr/bin/qemu-aarch64-static"
+
+          # Enabled = symlinks (systemctl is-enabled is unreliable in a chroot).
+          for link in multi-user.target.wants/photondmd.service \
+                      sysinit.target.wants/photondmd-usb-gadget.service \
+                      multi-user.target.wants/dnsmasq.service \
+                      multi-user.target.wants/avahi-daemon.service; do
+            if sudo test -L "$R/etc/systemd/system/$link"; then
+              echo "  enabled: $link"
+            else
+              echo "  NOT ENABLED: $link"; fail=1
+            fi
+          done
+          # tty1 is the DMD; the first-boot wizard would wait there forever.
+          for unit in getty@tty1.service userconfig.service; do
+            if [ "$(sudo readlink "$R/etc/systemd/system/$unit" 2>/dev/null)" = /dev/null ]; then
+              echo "  masked: $unit"
+            else
+              echo "  NOT MASKED: $unit"; fail=1
+            fi
+          done
+
+          check() {  # check <file> <grep -E pattern> <label>
+            if sudo grep -qsE "$2" "$R$1"; then echo "  present: $3"; else echo "  MISSING: $3"; fail=1; fi
+          }
+          check /boot/firmware/config.txt '^dtoverlay=dwc2,dr_mode=peripheral' 'USB gadget overlay'
+          check /boot/firmware/config.txt '^dtoverlay=vc4-kms-dpi-generic,hactive=1280' 'DPI 1280x720'
+          check /boot/firmware/config.txt '^dtoverlay=i2c-gpio,.*bus=8' 'software I2C bus 8'
+          check /boot/firmware/cmdline.txt 'modules-load=dwc2' 'modules-load=dwc2'
+          check /boot/firmware/cmdline.txt 'video=DPI-1:-32' '32 bpp framebuffer'
+          check /boot/firmware/photondmd.env 'DMD_PWM=' 'settings on the boot partition'
+          check /etc/dnsmasq.d/photondmd-usb0.conf 'dhcp-range=192.168.9.10' 'DHCP on usb0'
+          if sudo grep -qsE '(^| )console=tty1( |$)' "$R/boot/firmware/cmdline.txt"; then
+            echo "  STILL THERE: console=tty1 (the console would draw on the DMD)"; fail=1
+          fi
+          if sudo test -x "$R/usr/local/sbin/photondmd-usb-gadget"; then
+            echo "  present: /usr/local/sbin/photondmd-usb-gadget"
+          else
+            echo "  MISSING: /usr/local/sbin/photondmd-usb-gadget"; fail=1
+          fi
+          exit $fail
+
+      - name: Unmount image
+        if: always()
+        run: |
+          sudo sync
+          sudo umount /tmp/rpi-root/dev/pts || true
+          sudo umount /tmp/rpi-root/dev || true
+          sudo umount /tmp/rpi-root/sys || true
+          sudo umount /tmp/rpi-root/proc || true
+          sudo umount /tmp/rpi-root/boot/firmware || true
+          sudo umount /tmp/rpi-root || true
+          sudo losetup -d "$LOOP" || true
+
+      - name: Compress image
+        run: |
+          NAME="${IMAGE_NAME_BASE}-$(date +%Y%m%d).img"
+          mv rpi-os.img "$NAME"
+          xz -T0 -6 "$NAME"
+          ls -lh "${NAME}.xz"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: photondmd-sd-image
+          path: openuc2-photondmd-sdcard-*.img.xz
+          retention-days: 30
+
+      - name: Compute release tag
+        id: tag
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="v$(date +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Release
+        uses: ncipollo/release-action@v1
+        with:
+          tag: ${{ steps.tag.outputs.tag }}
+          name: openUC2 Photon Ultra DMD ${{ steps.tag.outputs.tag }}
+          body: |
+            SD card image for the Raspberry Pi Zero 2 W of the openUC2 Photon Ultra
+            DMD (DLPC1438, 1280x720, UV LED), arm64.
+
+            Flash the `.img.xz` with Raspberry Pi Imager or `dd` (no OS customisation
+            needed), power the board and plug the Pi's **USB** data port (not PWR IN)
+            into the ImSwitch computer. It appears as a network adapter; the DMD is
+            `http://192.168.9.2:8000/` (debug page) or `http://photondmd.local:8000/`.
+
+            ImSwitch setup: `"slm": {"display": "network", "host": "192.168.9.2", "port": 8000}`
+            with "SLM" in `availableWidgets`.
+
+            Settings: `photondmd.env` on the boot partition. Login `pi` / `youseetoo`
+            (ssh pi@192.168.9.2); change the password on a shared network.
+          prerelease: ${{ github.event.inputs.prerelease || false }}
+          allowUpdates: true
+          artifacts: "openuc2-photondmd-sdcard-*.img.xz"
+          artifactContentType: application/x-xz
+          token: ${{ secrets.GITHUB_TOKEN }}
