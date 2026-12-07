@@ -1,0 +1,13 @@
+[Unit]
+Description=DHCP for the computer on the USB link (photondmd)
+After=photondmd-usb-gadget.service
+
+[Service]
+# The dnsmasq program of dnsmasq-base, which Raspberry Pi OS has for
+# NetworkManager; the dnsmasq package and its service are not needed.
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/photondmd-dhcp.conf --pid-file=/run/photondmd-dhcp.pid --dhcp-leasefile=/run/photondmd-dhcp.leases
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

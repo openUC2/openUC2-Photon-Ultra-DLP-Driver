@@ -1,7 +1,8 @@
 """TI DLPC1438 driver over I2C, as wired on the openMLA Photon Ultra bridge board.
 
 The register sequence is openMLA's (github.com/openMLA/photon-ultra-controller),
-verified on hardware. Changes: bounded waits instead of endless loops, logging
+verified on hardware. Changes: bounded waits instead of endless loops, the I2C
+answer as the ready signal (HOST_IRQ is not driven on this board), logging
 instead of prints, no work at import time.
 
 Pixel data does not go through this chip's I2C port: the Pi's DPI output feeds
@@ -34,29 +35,28 @@ class DLPC1438:
         if GPIO.getmode() is None:
             GPIO.setmode(GPIO.BCM)
         GPIO.setup(self.PROJ_ON, GPIO.OUT)
+        # An input only so the DPI cannot drive it: nothing drives HOST_IRQ on this board.
+        # Through a PROJ_ON cycle it reads whatever the Pi's pull resistor sets (openMLA's
+        # wait for it to go high passed only while the floating line still read high).
+        # Ready is the controller's I2C answer, about 0.5 s after PROJ_ON.
         GPIO.setup(self.HOST_IRQ, GPIO.IN)
 
         GPIO.output(self.PROJ_ON, GPIO.LOW)
         time.sleep(1)
         GPIO.output(self.PROJ_ON, GPIO.HIGH)
         t0 = time.time()
-        while not GPIO.input(self.HOST_IRQ):
-            if time.time() - t0 > timeout_s:
-                raise TimeoutError(f"HOST_IRQ (GPIO{self.HOST_IRQ}) stayed low {timeout_s:.0f} s "
-                                   "after PROJ_ON: is the DLP board powered (12 V)?")
-            time.sleep(0.001)
-        log.info("DLPC1438 ready %.2f s after PROJ_ON", time.time() - t0)
         while True:
             time.sleep(0.05)
             try:
                 self.i2c.read_byte(self.addr)
                 break
             except OSError:
-                if time.time() - t0 > 2 * timeout_s:
-                    raise TimeoutError(f"no I2C answer from 0x{self.addr:02X}: check the "
-                                       "i2c-gpio overlay (bus 8 on GPIO17/18)")
-        time.sleep(0.3)
-        log.info("DLPC1438 I2C online")
+                if time.time() - t0 > timeout_s:
+                    raise TimeoutError(f"no I2C answer from 0x{self.addr:02X} {timeout_s:.0f} s after "
+                                       "PROJ_ON: 12 V on the DLP board? ribbon cable? "
+                                       "(sudo i2cdetect -y 8 must show 1b)")
+        time.sleep(0.3)  # openMLA: needed after the first answer
+        log.info("DLPC1438 online %.2f s after PROJ_ON", time.time() - t0)
 
     def _read(self, reg, n):
         return self.i2c.read_i2c_block_data(self.addr, reg, n)

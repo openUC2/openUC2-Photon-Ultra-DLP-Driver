@@ -75,8 +75,8 @@ class Framebuffer:
         var = bytearray(160)
         fcntl.ioctl(self.fd, FBIOGET_VSCREENINFO, var)
         w, h, _xv, _yv, _xo, _yo, bpp = struct.unpack_from("7I", var)
-        # With the console kept off the DMD (fbcon=map:1) nothing has set the
-        # mode yet and the DPI output would stay dark: activate it ourselves.
+        # With the console kept off the DMD nothing may have set the mode yet and
+        # the DPI output would stay dark: activate it ourselves.
         try:
             struct.pack_into("I", var, 84, FB_ACTIVATE_FORCE)
             fcntl.ioctl(self.fd, FBIOPUT_VSCREENINFO, var)
@@ -88,7 +88,10 @@ class Framebuffer:
         except (OSError, ValueError):
             stride = w * bpp // 8
         if bpp not in (16, 32):
-            raise RuntimeError(f"{path} is {bpp} bpp; add video=DPI-1:-32 to cmdline.txt")
+            raise RuntimeError(f"{path} is {bpp} bpp; add video=DPI-1:1280x720-32 to cmdline.txt")
+        if bpp == 16:
+            log.warning("%s is 16 bpp: grey levels are cut to 5 bits; add "
+                        "video=DPI-1:1280x720-32 to cmdline.txt", path)
         self.size, self.bpp = (w, h), bpp
         self.mm = mmap.mmap(self.fd, stride * h, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
         dtype = np.uint32 if bpp == 32 else np.uint16
@@ -220,6 +223,10 @@ class DMD:
             try:
                 import smbus
                 from .dlpc1438 import DLPC1438, Mode
+                if not os.path.exists(f"/dev/i2c-{I2C_BUS}"):
+                    raise FileNotFoundError(
+                        f"/dev/i2c-{I2C_BUS} missing: needs the i2c-gpio overlay (bus {I2C_BUS}, "
+                        "GPIO 17/18) in config.txt and the i2c-dev module (modules-load.d)")
                 dlpc = DLPC1438(smbus.SMBus(I2C_BUS), PROJ_ON, HOST_IRQ)
                 if self.disable_pixel_expand:
                     dlpc.disable_pixel_expand()

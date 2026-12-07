@@ -43,7 +43,8 @@ ImSwitch ──USB network──▶ Pi Zero 2 W ──DPI (GPIO 20-27, red byte)
 * **Pattern**: the Pi's DPI output runs 1280 × 720 at 60 Hz (74.25 MHz). The
   pattern is the red byte of the 32 bpp framebuffer `/dev/fb0`; green and blue are
   not wired. GPIO 4-19 are given back as inputs at start (openMLA's
-  `raspi-gpio set 4-19 ip`), GPIO 5 is PROJ_ON, GPIO 6 HOST_IRQ.
+  `raspi-gpio set 4-19 ip`), GPIO 5 is PROJ_ON. HOST_IRQ (GPIO 6) is not driven
+  on this board; the controller is ready once it answers on I2C.
 * **Light**: in external-print mode the DMD shows the video only while the
   DLPC1438 *exposes*. Continuous light = an endless exposure; a timed exposure is
   counted in video frames by the DLPC1438 after a few dark frames (500 ms = 30
@@ -109,7 +110,7 @@ ssh -t pi@192.168.9.2 'sudo bash /tmp/photondmd-src/sd-image/install-photondmd.s
 
 The installer is the one the image build runs. It asks apt only for what is
 missing, so it runs offline on a Pi that has numpy, RPi.GPIO and smbus. It
-replaces the legacy `g_ether` gadget, takes the console off the DMD and sets the
+replaces the legacy `g_ether` gadget, moves the console off the DMD (to tty3) and sets the
 hostname to `photondmd`. Stop an older DMD server first; the installer warns when
 port 8000 is in use.
 
@@ -117,11 +118,14 @@ port 8000 is in use.
 
 | Symptom | Look at |
 |---|---|
-| No network adapter on the computer | cable in the USB port (not PWR IN) and a data cable; Windows needs `mode=rndis`/`ncm` |
-| Adapter but no answer at 192.168.9.2 | no DHCP lease: try http://169.254.9.2:8000/ or photondmd.local |
-| `dlpc: ... HOST_IRQ` in the status | projector without 12 V, or the ribbon cable; `i2cdetect -y 8` must show `1b`; then Re-initialise |
+| No network adapter on the computer | the first boot takes 1-2 min (resize, SSH keys, one reboot); cable in the USB port (not PWR IN) and a data cable; Windows needs `mode=rndis`/`ncm` |
+| Pi never boots, `cmdline.txt` still has `init=...firstboot` | the kernel console is missing: `cmdline.txt` must contain `console=tty3` (the first image, release `test`, lacks it; add it to the end of the line) |
+| Adapter but no answer at 192.168.9.2 | no DHCP lease: try http://169.254.9.2:8000/ or photondmd.local (the computer gets .10-.20, the Pi is .2) |
+| Nothing on HDMI | HDMI is off so `/dev/fb0` is the DMD; to debug, delete `video=HDMI-A-1:d` from `cmdline.txt` and change `console=tty3` to `console=tty1` |
+| `dlpc: no I2C answer from 0x1B` in the status | projector without 12 V, or the ribbon cable; `sudo i2cdetect -y 8` must show `1b`; then Re-initialise |
 | Pattern sent, DMD dark | the light is off: switch it on, or run a timed exposure |
-| `framebuffer ... bpp` error | `video=DPI-1:-32` missing in `cmdline.txt` |
+| `dlpc: ... /dev/i2c-8 missing` | `i2c-dev` not loaded (`/etc/modules-load.d/photondmd.conf`). The DLPC1438 is on bus **8**: `i2cdetect -y 8`, not 1. Do not enable I2C in raspi-config: it puts GPIO 2/3, the DPI sync lines, on bus 1 |
+| `framebuffer ... 16 bpp` | `cmdline.txt` needs `video=DPI-1:1280x720-32`; the kernel ignores a bare `video=DPI-1:-32` |
 | Logs | debug page → Log, or `journalctl -u photondmd -f` |
 
 ## Development

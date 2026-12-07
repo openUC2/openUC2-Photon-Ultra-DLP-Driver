@@ -33,7 +33,7 @@ has_module numpy    || need+=(python3-numpy)
 has_module RPi.GPIO || need+=(python3-rpi.gpio)
 has_module smbus    || need+=(python3-smbus)
 has_module PIL      || want+=(python3-pil)          # image uploads; raw frames need nothing
-command -v dnsmasq      >/dev/null || want+=(dnsmasq)       # DHCP on the USB link
+command -v dnsmasq      >/dev/null || want+=(dnsmasq-base)  # DHCP on the USB link
 command -v avahi-daemon >/dev/null || want+=(avahi-daemon)  # photondmd.local
 command -v i2cdetect    >/dev/null || want+=(i2c-tools)     # i2cdetect -y 8
 if [ $(( ${#need[@]} + ${#want[@]} )) -gt 0 ]; then
@@ -78,6 +78,10 @@ DPI
 fi
 append_once "$CONFIG_TXT" "dtoverlay=i2c-gpio,i2c_gpio_sda=17,i2c_gpio_scl=18,bus=8"
 append_once "$CONFIG_TXT" "disable_splash=1"
+# /dev/i2c-8 (the DLPC1438) only exists with i2c-dev loaded. Not raspi-config's
+# "enable I2C": that also puts the hardware I2C on GPIO 2/3, the DPI sync lines.
+install -d /etc/modules-load.d
+echo i2c-dev > /etc/modules-load.d/photondmd.conf
 
 CMDLINE="$BOOT_DIR/cmdline.txt"
 cmdline_add() {  # cmdline_add <word>: once, on the single line of cmdline.txt
@@ -88,10 +92,16 @@ if [ -f "$CMDLINE" ]; then
     sed -i -E '1 s/(modules[-_]load=[^ ]*),g_ether/\1/; 1 s/modules[-_]load=g_ether,/modules-load=/' "$CMDLINE"
     grep -qE "modules[-_]load=([^ ]*,)?dwc2" "$CMDLINE" || cmdline_add "modules-load=dwc2"
     # 32 bpp framebuffer (the pattern is the red byte), HDMI off so /dev/fb0 is
-    # always the DMD, and no console, cursor, logo or blanking on it.
-    sed -i -E '1 s/(^| )console=tty1( |$)/ /; 1 s/  +/ /g; 1 s/^ //; 1 s/ $//' "$CMDLINE"
-    for word in video=DPI-1:-32 video=HDMI-A-1:d consoleblank=0 vt.global_cursor_default=0 \
-                logo.nologo; do
+    # always the DMD, and no console text, cursor, logo or blanking on it. The
+    # console goes to tty3, a terminal that is never shown, not away: serial0 does
+    # not exist on a Zero 2 W, and without any console the initramfs cannot start
+    # the system (kernel panic at every boot).
+    sed -i -E '1 s/(^| )console=tty[01]( |$)/\1console=tty3\2/' "$CMDLINE"
+    # The bpp needs a resolution with it: the kernel rejects a bare video=DPI-1:-32
+    # and the framebuffer stays at 16 bpp (5-bit grey).
+    sed -i -E '1 s/(^| )video=DPI-1:[^ ]*/\1video=DPI-1:1280x720-32/' "$CMDLINE"
+    for word in console=tty3 video=DPI-1:1280x720-32 video=HDMI-A-1:d consoleblank=0 \
+                vt.global_cursor_default=0 logo.nologo; do
         cmdline_add "$word"
     done
 fi
@@ -105,9 +115,10 @@ cat > /etc/NetworkManager/conf.d/99-photondmd-unmanaged-usb0.conf <<'NMCONF'
 [keyfile]
 unmanaged-devices=interface-name:usb0
 NMCONF
+# Its own dnsmasq instance (photondmd-dhcp.service), not the dnsmasq service:
+# Raspberry Pi OS ships only dnsmasq-base (the program, for NetworkManager).
 if command -v dnsmasq >/dev/null; then
-    install -d /etc/dnsmasq.d
-    cat > /etc/dnsmasq.d/photondmd-usb0.conf <<'DNSMASQ'
+    cat > /etc/photondmd-dhcp.conf <<'DNSMASQ'
 # DHCP for the USB link only: never on another interface, no default route and
 # no DNS server, or the computer would try to reach the internet through the Pi.
 interface=usb0
@@ -120,7 +131,8 @@ dhcp-range=192.168.9.10,192.168.9.20,255.255.255.0,12h
 dhcp-option=3
 dhcp-option=6
 DNSMASQ
-    systemctl enable dnsmasq 2>/dev/null || true
+    install -m 0644 "$SCRIPT_DIR/systemd/photondmd-dhcp.service" /etc/systemd/system/
+    systemctl enable photondmd-dhcp.service
 else
     echo "!! no dnsmasq: the computer gets no DHCP address on the USB link and falls"
     echo "   back to link-local; reach the DMD at 169.254.9.2 or ${HOSTNAME_NEW}.local"
@@ -158,12 +170,17 @@ if [ -n "$(ls -A /home 2>/dev/null)" ]; then
     systemctl disable userconfig.service 2>/dev/null || true
     systemctl mask userconfig.service 2>/dev/null || true
     rm -f /etc/systemd/system/getty@tty1.service.d/autologin-userconf.conf
+    # Its banner says SSH may not work until a user is set up.
+    rm -f /etc/ssh/sshd_config.d/rename_user.conf
 fi
 
-# An older DMD server would hold port 8000, the framebuffer and the I2C bus.
-if command -v ss >/dev/null && ss -ltnp 2>/dev/null | grep -q ':8000 '; then
+# An older DMD server would hold port 8000, the framebuffer and the I2C bus
+# (a running photondmd, when updating, is fine).
+own="pid=$(systemctl show -p MainPID --value photondmd.service 2>/dev/null || true),"
+other=$(ss -ltnp 2>/dev/null | grep ':8000 ' | grep -vF "$own" || true)
+if [ -n "$other" ]; then
     echo "!! port 8000 is in use now: stop and disable that server before rebooting:"
-    ss -ltnp 2>/dev/null | grep ':8000 ' | sed 's/^/     /'
+    echo "$other" | sed 's/^/     /'
 fi
 
 echo "==> Done. Reboot, plug the computer into the USB port (not PWR IN) and open"
