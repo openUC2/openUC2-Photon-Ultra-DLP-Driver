@@ -1,0 +1,15 @@
+[Unit]
+Description=Photon Ultra DMD: light off and replug when the USB link is stuck
+Documentation=https://github.com/openUC2/openUC2-Photon-Ultra-DLP-Driver
+After=photondmd-usb-gadget.service photondmd.service
+
+[Service]
+# DMD_PORT and DMD_LIGHT_ON_START, as for photondmd.service.
+EnvironmentFile=-/boot/photondmd.env
+EnvironmentFile=-/boot/firmware/photondmd.env
+ExecStart=/usr/local/sbin/photondmd-usb-watchdog
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

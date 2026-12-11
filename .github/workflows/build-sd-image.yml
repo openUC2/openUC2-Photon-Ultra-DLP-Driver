@@ -118,6 +118,7 @@ jobs:
           # Enabled = symlinks (systemctl is-enabled is unreliable in a chroot).
           for link in multi-user.target.wants/photondmd.service \
                       sysinit.target.wants/photondmd-usb-gadget.service \
+                      multi-user.target.wants/photondmd-usb-watchdog.service \
                       multi-user.target.wants/photondmd-dhcp.service \
                       multi-user.target.wants/avahi-daemon.service; do
             if sudo test -L "$R/etc/systemd/system/$link"; then
@@ -148,14 +149,17 @@ jobs:
           check /boot/firmware/cmdline.txt '(^| )console=tty3( |$)' 'kernel console on tty3'
           check /boot/firmware/photondmd.env 'DMD_PWM=' 'settings on the boot partition'
           check /etc/photondmd-dhcp.conf 'dhcp-range=192.168.9.10' 'DHCP on usb0'
+          check /etc/systemd/system.conf.d/photondmd.conf '^RuntimeWatchdogSec=' 'hardware watchdog'
           if sudo grep -qsE '(^| )console=tty1( |$)' "$R/boot/firmware/cmdline.txt"; then
             echo "  STILL THERE: console=tty1 (the console would draw on the DMD)"; fail=1
           fi
-          if sudo test -x "$R/usr/local/sbin/photondmd-usb-gadget"; then
-            echo "  present: /usr/local/sbin/photondmd-usb-gadget"
-          else
-            echo "  MISSING: /usr/local/sbin/photondmd-usb-gadget"; fail=1
-          fi
+          for script in photondmd-usb-gadget photondmd-usb-watchdog; do
+            if sudo test -x "$R/usr/local/sbin/$script"; then
+              echo "  present: /usr/local/sbin/$script"
+            else
+              echo "  MISSING: /usr/local/sbin/$script"; fail=1
+            fi
+          done
           exit $fail
 
       - name: Unmount image

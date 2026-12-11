@@ -139,10 +139,14 @@ else
 fi
 
 echo "==> systemd services"
+install -m 0755 "$SCRIPT_DIR/usb-watchdog.sh" /usr/local/sbin/photondmd-usb-watchdog
 cp "$SCRIPT_DIR/systemd/photondmd.service" "$SCRIPT_DIR/systemd/photondmd-usb-gadget.service" \
-   /etc/systemd/system/
+   "$SCRIPT_DIR/systemd/photondmd-usb-watchdog.service" /etc/systemd/system/
+# The Pi's hardware watchdog (15 s is its maximum): a frozen Pi restarts by itself.
+install -d /etc/systemd/system.conf.d
+printf '[Manager]\nRuntimeWatchdogSec=15\n' > /etc/systemd/system.conf.d/photondmd.conf
 systemctl daemon-reload 2>/dev/null || true
-systemctl enable photondmd.service photondmd-usb-gadget.service
+systemctl enable photondmd.service photondmd-usb-gadget.service photondmd-usb-watchdog.service
 # tty1 is the DMD: a login prompt there would be projected with the pattern.
 systemctl mask getty@tty1.service 2>/dev/null || true
 # With no network configured these block the boot for their full timeout.

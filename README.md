@@ -100,6 +100,14 @@ in any computer): `DMD_PORT`, `DMD_PWM` (LED PWM after start), `DMD_PWM_MAX` (ca
 for every request), `DMD_LIGHT_ON_START` (1 for a DMD lit by an external laser,
 OS-SIM), `DMD_DISABLE_PIXEL_EXPAND`, `DMD_MOCK`.
 
+## Watchdog
+
+* **USB link** (`photondmd-usb-watchdog`): when the computer takes no data from the Pi for
+  about 15 s, the UV light goes off and the Pi plugs its USB in again by itself. A pulled
+  cable or a sleeping computer also switches the light off (not with
+  `DMD_LIGHT_ON_START=1`). `journalctl -u photondmd-usb-watchdog` shows when.
+* **Freeze**: the Pi's hardware watchdog restarts a Pi that hangs for 15 s.
+
 ## Update a Pi without internet
 
 ```bash
@@ -121,6 +129,7 @@ port 8000 is in use.
 | No network adapter on the computer | the first boot takes 1-2 min (resize, SSH keys, one reboot); cable in the USB port (not PWR IN) and a data cable; Windows needs `mode=rndis`/`ncm` |
 | Pi never boots, `cmdline.txt` still has `init=...firstboot` | the kernel console is missing: `cmdline.txt` must contain `console=tty3` (the first image, release `test`, lacks it; add it to the end of the line) |
 | Adapter but no answer at 192.168.9.2 | no DHCP lease: try http://169.254.9.2:8000/ or photondmd.local (the computer gets .10-.20, the Pi is .2) |
+| It worked, now no answer at 192.168.9.2 | the USB link is stuck (after a transmission error on the bus): the watchdog replugs it within half a minute; else pull the cable and plug it in again |
 | Nothing on HDMI | HDMI is off so `/dev/fb0` is the DMD; to debug, delete `video=HDMI-A-1:d` from `cmdline.txt` and change `console=tty3` to `console=tty1` |
 | `dlpc: no I2C answer from 0x1B` in the status | projector without 12 V, or the ribbon cable; `sudo i2cdetect -y 8` must show `1b`; then Re-initialise |
 | Pattern sent, DMD dark | the light is off: switch it on, or run a timed exposure |
